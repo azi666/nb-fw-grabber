@@ -17,8 +17,15 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest 已预装 Android SDK，直接用，不依赖 setup-android action
+      - name: Configure Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
+          echo "SDK=$SDK"
+          ls "$SDK/platforms" 2>/dev/null || true
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -28,13 +35,8 @@ jobs:
       - name: Prepare Xposed API
         run: |
           mkdir -p app/libs
-          # 优先官方仓库
-          if curl -fsSL -o app/libs/api-82.jar https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar; then
-            echo "got api-82.jar from api.xposed.info"
-          else
-            echo "falling back to GitHub mirror"
-            curl -fsSL -o app/libs/api-82.jar https://github.com/rovo89/XposedBridge/releases/download/api-82/api-82.jar
-          fi
+          ( curl -fsSL -o app/libs/api-82.jar https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar \
+            || curl -fsSL -o app/libs/api-82.jar https://github.com/rovo89/XposedBridge/releases/download/api-82/api-82.jar )
           ls -la app/libs/
 
       - name: Patch dependency to local jar
@@ -43,25 +45,25 @@ jobs:
           grep compileOnly app/build.gradle
 
       - name: Build release APK
-        run: gradle :app:assembleRelease --no-daemon
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Rename artifact
+      - name: Collect APK
         run: |
-          mkdir -p out
+          mkdir -p out dist
           find app/build/outputs/apk -name "*.apk" -exec cp {} out/nb-fw-grabber.apk \;
-          ls -la out/
+          cp out/nb-fw-grabber.apk dist/nb-fw-grabber.apk
+          ls -la out/ dist/
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: nb-fw-grabber-apk
           path: out/nb-fw-grabber.apk
           if-no-files-found: error
 
-      - name: Commit APK into repo (dist/)
+      # 把 APK 直接提交进仓库，方便用 raw 链接下载（绕过 artifact 的 Azure 403）
+      - name: Commit APK to dist/
         run: |
-          mkdir -p dist
-          cp out/nb-fw-grabber.apk dist/nb-fw-grabber.apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f dist/nb-fw-grabber.apk
