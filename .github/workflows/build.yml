@@ -17,14 +17,8 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      # ubuntu-latest 已预装 Android SDK，直接用它
-      - name: Configure Android SDK
-        run: |
-          echo "SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
-          echo "ANDROID_HOME=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
-          ls -d ${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk} || true
-          ls ${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/platforms 2>/dev/null || true
-          yes | ${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -34,8 +28,13 @@ jobs:
       - name: Prepare Xposed API
         run: |
           mkdir -p app/libs
-          ( curl -fsSL -o app/libs/api-82.jar https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar \
-            || curl -fsSL -o app/libs/api-82.jar https://github.com/rovo89/XposedBridge/releases/download/api-82/api-82.jar )
+          # 优先官方仓库
+          if curl -fsSL -o app/libs/api-82.jar https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar; then
+            echo "got api-82.jar from api.xposed.info"
+          else
+            echo "falling back to GitHub mirror"
+            curl -fsSL -o app/libs/api-82.jar https://github.com/rovo89/XposedBridge/releases/download/api-82/api-82.jar
+          fi
           ls -la app/libs/
 
       - name: Patch dependency to local jar
@@ -44,7 +43,7 @@ jobs:
           grep compileOnly app/build.gradle
 
       - name: Build release APK
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename artifact
         run: |
@@ -58,3 +57,13 @@ jobs:
           name: nb-fw-grabber-apk
           path: out/nb-fw-grabber.apk
           if-no-files-found: error
+
+      - name: Commit APK into repo (dist/)
+        run: |
+          mkdir -p dist
+          cp out/nb-fw-grabber.apk dist/nb-fw-grabber.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f dist/nb-fw-grabber.apk
+          git commit -m "build: apk $(date -u +%Y%m%d-%H%M%S)" || echo "no change"
+          git push || echo "push skipped"
